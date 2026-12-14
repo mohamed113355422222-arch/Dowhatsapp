@@ -1,0 +1,12 @@
+.root_relative
+classes2.dex 5521851f50dee0b92edf57868536afd0c81838ce secondary.dex01.Canary
+classes3.dex ba1a9fd7495e33f9f2e7fef15de4c45c9cff6edc secondary.dex02.Canary
+classes4.dex 5ac723d2f146166297b8c7b2dc949b259b7c7a6f secondary.dex03.Canary
+classes5.dex 19b589236ac1ca3aa2b0c6f9f0ed5eefb1b6fdf2 secondary.dex04.Canary
+classes6.dex 1035431d8b144d612f8f99febd6ecbae0b8e00cf secondary.dex05.Canary
+classes7.dex b6bc51d1388a890f66ac8d72582bfb0cfda64b0a secondary.dex06.Canary
+classes8.dex 59268f96a9c03d8341ad7a4879e496cf72a7d4db secondary.dex07.Canary
+classes9.dex 5cd91255f29b3fe2ceba765f27fdb8de2e959477 secondary.dex08.Canary
+classes10.dex e1aa01d912ffefbcfb3e1ab58197bbdee0dbc19b secondary.dex09.Canary
+classes11.dex 901f8d93848fe03949ecd007aca70f985624f2c3 secondary.dex10.Canary
+classes12.dex 56c2d93c461cca3e6945ef8cbfef30d828253181 secondary.dex11.Canary
