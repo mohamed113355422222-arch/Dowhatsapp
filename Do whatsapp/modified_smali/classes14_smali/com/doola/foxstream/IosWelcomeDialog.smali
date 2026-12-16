@@ -36,6 +36,7 @@
 
 .method public static showIfNeeded(Landroid/app/Activity;)V
     .registers 5
+    return-void
     if-eqz p0, :cond_28
     invoke-virtual {p0}, Landroid/app/Activity;->isFinishing()Z
     move-result v0
@@ -161,7 +162,7 @@
     # Badge Pill
     new-instance v8, Landroid/widget/TextView;
     invoke-direct {v8, p0}, Landroid/widget/TextView;-><init>(Landroid/content/Context;)V
-    const-string v9, "\u2728 \u0627\u0644\u062e\u064a\u0627\u0631 \u0627\u0644\u0645\u0648\u0635\u0649 \u0628\u0647 \u2022 RECOMMENDED"
+    const-string v9, "\u0627\u0644\u062e\u064a\u0627\u0631 \u0627\u0644\u0645\u0648\u0635\u0649 \u0628\u0647 \u2022 RECOMMENDED"
     invoke-virtual {v8, v9}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
     const/high16 v9, 0x41300000    # 11.0f
     invoke-virtual {v8, v9}, Landroid/widget/TextView;->setTextSize(F)V
@@ -390,7 +391,7 @@
     # Incoming bubble preview
     new-instance v2, Landroid/widget/TextView;
     invoke-direct {v2, p0}, Landroid/widget/TextView;-><init>(Landroid/content/Context;)V
-    const-string v3, "\u0641\u0642\u0627\u0639\u0627\u062a iOS \u0627\u0644\u0623\u0646\u064a\u0642\u0629 \u2728"
+    const-string v3, "\u0641\u0642\u0627\u0639\u0627\u062a iOS \u0627\u0644\u0623\u0646\u064a\u0642\u0629"
     invoke-virtual {v2, v3}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
     const/high16 v3, 0x41400000    # 12.0f
     invoke-virtual {v2, v3}, Landroid/widget/TextView;->setTextSize(F)V
@@ -427,7 +428,7 @@
     # Outgoing iOS bubble preview
     new-instance v2, Landroid/widget/TextView;
     invoke-direct {v2, p0}, Landroid/widget/TextView;-><init>(Landroid/content/Context;)V
-    const-string v7, "Do whatsapp \u2022 iOS Glassmorphism \ud83d\ude80"
+    const-string v7, "DO WhatsApp • iOS Glassmorphism"
     invoke-virtual {v2, v7}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
     invoke-virtual {v2, v3}, Landroid/widget/TextView;->setTextSize(F)V
     invoke-virtual {v2, v4}, Landroid/widget/TextView;->setTextColor(I)V
@@ -452,7 +453,7 @@
     # Mini iOS Bottom Tab Bar Preview
     new-instance v2, Landroid/widget/TextView;
     invoke-direct {v2, p0}, Landroid/widget/TextView;-><init>(Landroid/content/Context;)V
-    const-string v3, "\ud83d\udcac Chats   \u2022   \u2b55 Status   \u2022   \ud83d\udcde Calls   \u2022   \u2699\ufe0f Settings"
+    const-string v3, "Chats   •   Status   •   Calls   •   Settings"
     invoke-virtual {v2, v3}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
     const/high16 v3, 0x41300000    # 11.0f
     invoke-virtual {v2, v3}, Landroid/widget/TextView;->setTextSize(F)V
