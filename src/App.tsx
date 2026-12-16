@@ -1,5 +1,14 @@
-import { useState } from "react";
-import { Check, Copy, Download, ExternalLink, PackageCheck, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Loader2,
+  PackageCheck,
+  ShieldCheck,
+  AlertTriangle,
+} from "lucide-react";
 
 const RELEASE_INFO = {
   appName: "Do whatsapp",
@@ -9,9 +18,10 @@ const RELEASE_INFO = {
   developer: "Doola",
   apkFileName: "Do_whatsapp_v2.26.39.80.apk",
   apkSize: "174.58 MB",
-  apkDownloadUrl: "/download/Do_whatsapp_v2.26.39.80.apk",
+  apkBytes: 183062941,
+  apkDirectUrl: "/download/Do_whatsapp_v2.26.39.80.apk",
+  apkManifestUrl: "/download/parts/manifest.json",
   apkSha256: "a83175ed236662dfb1a3a649eb45f721fbd3eff21c5d2f3e051d519dfc149912",
-  certSha256: "2b03267754e1c17d7b3ac3a0f078d9439ec77b073a9779e2da22d6f376b37768",
   channelUrl: "https://t.me/KK_OD",
   supportUrl: "https://t.me/ttaeo",
 };
@@ -26,14 +36,37 @@ const UPDATES = [
 const BUILD_SPECS = [
   { label: "اسم الحزمة (Package)", value: RELEASE_INFO.packageName },
   { label: "الإصدار (Version)", value: `v${RELEASE_INFO.versionName} (${RELEASE_INFO.versionCode})` },
-  { label: "حجم الملف", value: RELEASE_INFO.apkSize },
+  { label: "الحجم الفعلي", value: `${RELEASE_INFO.apkSize} (${RELEASE_INFO.apkBytes.toLocaleString()} bytes)` },
   { label: "المعماريات المدعومة", value: "arm64-v8a / armeabi-v7a" },
   { label: "المتطلبات (SDK)", value: "Android 6.0+ (API 23 -> 34)" },
   { label: "التوقيع والمحاذاة", value: "v1 + v2 + v3 · zipalign OK" },
 ];
 
+interface ChunkManifest {
+  filename: string;
+  totalBytes: number;
+  chunkSize: number;
+  sha256: string;
+  parts: Array<{ index: number; file: string; start: number; end: number; size: number }>;
+}
+
 export default function App() {
   const [copiedSha, setCopiedSha] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadedBytes, setDownloadedBytes] = useState(0);
+  const [totalBytes, setTotalBytes] = useState(RELEASE_INFO.apkBytes);
+  const [currentPart, setCurrentPart] = useState(0);
+  const [totalParts, setTotalParts] = useState(18);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [readyBlobUrl, setReadyBlobUrl] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (readyBlobUrl) URL.revokeObjectURL(readyBlobUrl);
+      abortRef.current?.abort();
+    };
+  }, [readyBlobUrl]);
 
   const handleCopySha = async () => {
     try {
@@ -44,6 +77,120 @@ export default function App() {
       setCopiedSha(false);
     }
   };
+
+  const triggerBlobSave = (url: string, filename: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => a.remove(), 1000);
+  };
+
+  const handleChunkedDownload = async () => {
+    if (downloading) return;
+    if (readyBlobUrl) {
+      triggerBlobSave(readyBlobUrl, RELEASE_INFO.apkFileName);
+      return;
+    }
+
+    setDownloading(true);
+    setDownloadError(null);
+    setDownloadedBytes(0);
+    setCurrentPart(0);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const mRes = await fetch(RELEASE_INFO.apkManifestUrl, {
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const mType = mRes.headers.get("content-type") || "";
+      if (!mRes.ok || mType.includes("text/html")) {
+        throw new Error(
+          "تم اعتراض الطلب بصفحة تحقق جلسة (HTML). افتح المعاينة في تبويب جديد أو أعد تحميل الصفحة."
+        );
+      }
+
+      const manifest: ChunkManifest = await mRes.json();
+      setTotalBytes(manifest.totalBytes);
+      setTotalParts(manifest.parts.length);
+
+      const buffers: ArrayBuffer[] = [];
+      let received = 0;
+
+      for (let i = 0; i < manifest.parts.length; i++) {
+        const part = manifest.parts[i];
+        setCurrentPart(i + 1);
+
+        let partBuf: ArrayBuffer | null = null;
+        let lastErr: Error | null = null;
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const pRes = await fetch(`/download/parts/${part.file}`, {
+              credentials: "include",
+              cache: "no-store",
+              signal: controller.signal,
+            });
+            const pType = pRes.headers.get("content-type") || "";
+            if (!pRes.ok || pType.includes("text/html")) {
+              throw new Error(`فشل تنزيل الجزء ${i + 1} (استجابة غير صالحة ${pRes.status})`);
+            }
+            const buf = await pRes.arrayBuffer();
+            if (buf.byteLength !== part.size) {
+              throw new Error(
+                `حجم الجزء ${i + 1} غير مكتمل (${buf.byteLength} من ${part.size} بايت)`
+              );
+            }
+            if (i === 0) {
+              const sig = new Uint8Array(buf.slice(0, 4));
+              if (sig[0] !== 0x50 || sig[1] !== 0x4b || sig[2] !== 0x03 || sig[3] !== 0x04) {
+                throw new Error("البيانات المستلمة ليست بصيغة APK/ZIP سليمة.");
+              }
+            }
+            partBuf = buf;
+            break;
+          } catch (err) {
+            if (controller.signal.aborted) throw err;
+            lastErr = err instanceof Error ? err : new Error(String(err));
+          }
+        }
+
+        if (!partBuf) {
+          throw lastErr || new Error(`تعذر تحميل الجزء ${i + 1}`);
+        }
+
+        buffers.push(partBuf);
+        received += partBuf.byteLength;
+        setDownloadedBytes(received);
+      }
+
+      if (received !== manifest.totalBytes) {
+        throw new Error(`الحجم المجمّع (${received}) لا يطابق الحجم الكامل (${manifest.totalBytes})`);
+      }
+
+      const blob = new Blob(buffers, { type: "application/vnd.android.package-archive" });
+      const blobUrl = URL.createObjectURL(blob);
+      setReadyBlobUrl(blobUrl);
+      triggerBlobSave(blobUrl, manifest.filename);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setDownloadError(
+          err instanceof Error ? err.message : "حدث خطأ غير متوقع أثناء تجميع الملف."
+        );
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const progressPct = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+  const downloadedMB = (downloadedBytes / (1024 * 1024)).toFixed(1);
 
   return (
     <div className="min-h-screen bg-[#090d12] text-slate-100 flex flex-col">
@@ -57,16 +204,10 @@ export default function App() {
           </a>
 
           <nav className="hidden sm:flex items-center gap-6 text-sm text-slate-300">
-            <a
-              href="#updates"
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#updates" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               التحديثات
             </a>
-            <a
-              href="#specs"
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#specs" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               تفاصيل الحزمة
             </a>
             <a
@@ -87,13 +228,14 @@ export default function App() {
             </a>
           </nav>
 
-          <a
-            href={RELEASE_INFO.apkDownloadUrl}
-            download={RELEASE_INFO.apkFileName}
-            className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#0a84ff] text-white hover:bg-[#1e8fff] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]"
+          <button
+            type="button"
+            onClick={handleChunkedDownload}
+            disabled={downloading}
+            className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#0a84ff] text-white hover:bg-[#1e8fff] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            تحميل APK ({RELEASE_INFO.apkSize})
-          </a>
+            {downloading ? `${progressPct}% (${downloadedMB} MB)` : `تحميل APK (${RELEASE_INFO.apkSize})`}
+          </button>
         </div>
       </header>
 
@@ -117,19 +259,47 @@ export default function App() {
           </h1>
 
           <p className="text-base text-slate-300 max-w-2xl leading-relaxed mb-8">
-            نسخة مبنية وموقّعة وجاهزة للتنزيل المباشر بصيغة APK بهوية{" "}
+            نسخة مبنية وموقّعة وجاهزة للتنزيل الكامل بحجم{" "}
+            <span className="text-white font-semibold">{RELEASE_INFO.apkSize}</span> بهوية{" "}
             <span className="text-white font-semibold">{RELEASE_INFO.developer}</span> ومعرّف حزمة
             مستقل <span className="font-mono-num text-white">{RELEASE_INFO.packageName}</span>.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 mb-7">
-            <a
-              href={RELEASE_INFO.apkDownloadUrl}
-              download={RELEASE_INFO.apkFileName}
-              className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-semibold rounded-xl bg-[#0a84ff] text-white hover:bg-[#1e8fff] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]"
+          <div className="flex flex-wrap items-center gap-3 mb-5">
+            <button
+              type="button"
+              onClick={handleChunkedDownload}
+              disabled={downloading}
+              className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-semibold rounded-xl bg-[#0a84ff] text-white hover:bg-[#1e8fff] disabled:opacity-75 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]"
             >
-              <Download className="w-4 h-4" aria-hidden="true" />
-              <span>تحميل {RELEASE_INFO.apkFileName} ({RELEASE_INFO.apkSize})</span>
+              {downloading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  <span>
+                    جاري التحميل والتحقق ({progressPct}% · {downloadedMB} / {RELEASE_INFO.apkSize})
+                  </span>
+                </>
+              ) : readyBlobUrl ? (
+                <>
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span>حفظ الملف المكتمل ({RELEASE_INFO.apkSize})</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span>تحميل {RELEASE_INFO.apkFileName} ({RELEASE_INFO.apkSize})</span>
+                </>
+              )}
+            </button>
+
+            <a
+              href={RELEASE_INFO.apkDirectUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium rounded-xl border border-white/15 bg-white/5 text-slate-100 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="w-4 h-4" aria-hidden="true" />
+              <span>تنزيل في تبويب مستقل</span>
             </a>
 
             <button
@@ -140,7 +310,7 @@ export default function App() {
               {copiedSha ? (
                 <>
                   <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                  <span>تم نسخ بصمة SHA-256</span>
+                  <span>تم نسخ SHA-256</span>
                 </>
               ) : (
                 <>
@@ -149,30 +319,63 @@ export default function App() {
                 </>
               )}
             </button>
-
-            <a
-              href={RELEASE_INFO.channelUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium rounded-xl border border-white/15 bg-white/5 text-slate-100 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
-            >
-              <ExternalLink className="w-4 h-4" aria-hidden="true" />
-              <span>قناة Telegram</span>
-            </a>
           </div>
+
+          {(downloading || readyBlobUrl) && (
+            <div className="mb-5 rounded-xl border border-[#0a84ff]/30 bg-[#0a84ff]/10 p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-200 font-mono-num">
+                <span>
+                  {readyBlobUrl
+                    ? `اكتمل التجميع والتحقق من الحجم (${RELEASE_INFO.apkBytes.toLocaleString()} bytes)`
+                    : `الجزء ${currentPart} من ${totalParts} · ${downloadedMB} MB / 174.6 MB`}
+                </span>
+                <span>{readyBlobUrl ? "100%" : `${progressPct}%`}</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#0a84ff] transition-all duration-200"
+                  style={{ width: `${readyBlobUrl ? 100 : progressPct}%` }}
+                />
+              </div>
+              {readyBlobUrl && (
+                <p className="text-xs text-slate-300">
+                  تم تجهيز حزمة APK كاملةً في المتصفح وتأكيد توقيع ZIP (`PK`) والحجم الكامل. إذا لم
+                  يبدأ الحفظ تلقائياً اضغط{" "}
+                  <a
+                    href={readyBlobUrl}
+                    download={RELEASE_INFO.apkFileName}
+                    className="text-[#7abcff] underline font-semibold"
+                  >
+                    هنا لحفظ الملف فوراً
+                  </a>
+                  .
+                </p>
+              )}
+            </div>
+          )}
+
+          {downloadError && (
+            <div className="mb-5 rounded-xl border border-rose-400/30 bg-rose-500/10 p-4 flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs md:text-sm text-rose-100 space-y-1">
+                <p className="font-semibold">{downloadError}</p>
+                <p className="text-rose-200/80">
+                  جرب الضغط على «تنزيل في تبويب مستقل» أعلاه أو افتح المعاينة في نافذة كاملة ثم أعد المحاولة.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 p-4 flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-1 text-xs md:text-sm text-slate-200 leading-relaxed">
               <p className="font-semibold text-emerald-200">
-                تم البناء والتوقيع والتحقق الساكن بنجاح (APKTool 3.0.3 + Smali 3.0.10 + Build-Tools 34.0.0)
+                تحميل مجزّأ وموثّق من داخل المعاينة (تجاوز مشكلة ملف الـ 10 KB)
               </p>
               <p className="text-slate-300">
-                اجتازت الحزمة فحص <span className="font-mono-num">apksigner verify</span> (v1/v2/v3)
-                و <span className="font-mono-num">zipalign -c -p 4</span> و{" "}
-                <span className="font-mono-num">aapt2 dump badging</span>. ملاحظة: لم يتصل جهاز
-                Android فعلي عبر <span className="font-mono-num">adb</span> في البيئة، لذا يُنصح
-                بالتجربة السريعة على جهاز اختبار قبل النشر العام.
+                يعتمد زر التحميل الرئيسي على جلب الحزمة على هيئة <span className="font-mono-num">18</span> جزءاً
+                موقّتاً عبر جلسة المعاينة الموثقة والتحقق من توقيع الملف وحجمه الكامل قبل الحفظ، لتجنّب
+                إعادة توجيه المتصفح إلى صفحة التحقق الصغيرة (<span className="font-mono-num">10 KB</span>).
               </p>
             </div>
           </div>
